@@ -16,6 +16,8 @@ The app implements the corrected Puppy Portal concept renders: persistent left s
 ## Routes
 
 - `/portal`
+- `/portal/login`
+- `/portal/signup`
 - `/portal/application`
 - `/portal/my-puppy`
 - `/portal/pupdates`
@@ -66,6 +68,24 @@ The migration creates all requested enums, portal tables, helper functions, RLS 
 - `resource-files`
 
 Private file flows should use signed URLs. Full payment card numbers, CVV, and bank account numbers are intentionally not represented in the schema.
+
+## Login, Signup, and Mock Portal Data
+
+The seeded Sarah/Luna Belle portal is the public preview experience at `/portal`, so prospective families can see the design, navigation, and workflows before creating an account.
+
+- `/portal` opens the complete mock portal in preview mode.
+- `/portal/login` signs in with Supabase Auth when Supabase env vars are present.
+- `/portal/signup` creates a Supabase Auth user when configured, and also creates a local mock session for preview/dev.
+- Without live Supabase env vars, auth works in mock mode through `localStorage`.
+- A new signup uses the Sarah/Luna mock journey as the template, then fills user-facing family/profile fields with the signup data.
+
+The backend migration `002_auth_signup_bootstrap.sql` adds an `auth.users` trigger that creates:
+
+- `profiles`
+- `portal_families`
+- `family_members`
+- `family_household_details`
+- `notification_preferences`
 
 ## Zoho Integration Notes
 
@@ -135,3 +155,11 @@ Route smoke test against local dev server:
 - `/portal/transportation` 200
 - `/portal/resources` 200
 - `/portal/profile` 200
+
+Auth smoke test:
+
+- `/portal` opens the Sarah/Luna seeded preview without requiring login.
+- Preview mode exposes Login and Sign Up actions from the portal topbar.
+- Fresh signup personalizes the Sarah/Luna mock portal with the new family profile data.
+- Sign out returns to the auth screen.
+- Mock login restores the personalized portal and lands on `/portal`.
