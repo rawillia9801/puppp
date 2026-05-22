@@ -83,12 +83,17 @@ export function PortalApp({ slug }: { slug: string }) {
   const requestedAuthMode: AuthMode | null = slug === "login" || slug === "signup" ? slug : null;
   const active = routeTitles[slug] ? slug : "overview";
   const auth = usePortalAuth();
+  const portalUser = auth.user ?? sampleUser;
+  const isPreview = !auth.user;
+  const showAuthScreen = !auth.user && requestedAuthMode !== null;
+  const counts = usePortalCounts(portalUser, isPreview, !auth.loading && !showAuthScreen);
+  const showBuyerSetupState = !isPreview && active !== "profile" && active !== "resources";
 
   if (auth.loading) {
     return <AuthLoading />;
   }
 
-  if (!auth.user && requestedAuthMode) {
+  if (showAuthScreen) {
     return (
       <AuthScreen
         initialMode={requestedAuthMode}
@@ -99,23 +104,25 @@ export function PortalApp({ slug }: { slug: string }) {
     );
   }
 
-  const portalUser = auth.user ?? sampleUser;
-  const isPreview = !auth.user;
-  const counts = usePortalCounts(portalUser, isPreview);
-
   return (
     <div className="min-h-screen bg-[var(--ivory)] text-[var(--text-primary)]">
       <PortalShell active={active} user={portalUser} onSignOut={auth.signOut} isPreview={isPreview} counts={counts}>
-        {active === "overview" && <OverviewPage user={portalUser} />}
-        {active === "application" && <ApplicationPage user={portalUser} />}
-        {active === "my-puppy" && <MyPuppyPage />}
-        {active === "pupdates" && <PupdatesPage />}
-        {active === "documents" && <DocumentsPage user={portalUser} />}
-        {active === "payments" && <PaymentsPage user={portalUser} />}
-        {active === "messages" && <MessagesPage user={portalUser} />}
-        {active === "transportation" && <TransportationPage user={portalUser} />}
-        {active === "resources" && <ResourcesPage />}
-        {active === "profile" && <ProfilePage user={portalUser} />}
+        {showBuyerSetupState ? (
+          <BuyerDataPendingPage active={active} user={portalUser} />
+        ) : (
+          <>
+            {active === "overview" && <OverviewPage user={portalUser} />}
+            {active === "application" && <ApplicationPage user={portalUser} />}
+            {active === "my-puppy" && <MyPuppyPage />}
+            {active === "pupdates" && <PupdatesPage />}
+            {active === "documents" && <DocumentsPage user={portalUser} />}
+            {active === "payments" && <PaymentsPage user={portalUser} />}
+            {active === "messages" && <MessagesPage user={portalUser} />}
+            {active === "transportation" && <TransportationPage user={portalUser} />}
+            {active === "resources" && <ResourcesPage />}
+            {active === "profile" && <ProfilePage user={portalUser} />}
+          </>
+        )}
       </PortalShell>
     </div>
   );
@@ -244,10 +251,14 @@ function usePortalAuth() {
   return { user, loading, login, signup, useMockPortal, signOut };
 }
 
-function usePortalCounts(user: PortalUser, isPreview: boolean) {
+function usePortalCounts(user: PortalUser, isPreview: boolean, enabled: boolean) {
   const [counts, setCounts] = useState<PortalCounts>(fallbackCounts);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     let isMounted = true;
 
     async function loadCounts() {
@@ -283,7 +294,7 @@ function usePortalCounts(user: PortalUser, isPreview: boolean) {
     return () => {
       isMounted = false;
     };
-  }, [isPreview, user.email]);
+  }, [enabled, isPreview, user.email]);
 
   return counts;
 }
@@ -573,13 +584,13 @@ function PortalShell({
       {drawerOpen ? (
         <div className="fixed inset-0 z-40 bg-[rgba(14,49,56,.22)] backdrop-blur-sm lg:hidden" onClick={() => setDrawerOpen(false)}>
           <aside className="h-full w-[288px] border-r border-[var(--border-warm)] bg-[rgba(255,253,252,.98)] px-3 py-7 shadow-[18px_0_45px_rgba(14,49,56,.13)]" onClick={(event) => event.stopPropagation()}>
-            <SidebarPanel active={active} user={user} counts={counts} onNavigate={() => setDrawerOpen(false)} />
+            <SidebarPanel active={active} user={user} counts={counts} isPreview={isPreview} onNavigate={() => setDrawerOpen(false)} />
           </aside>
         </div>
       ) : null}
 
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[267px] border-r border-[var(--border-warm)] bg-[rgba(255,253,252,.95)] px-3 py-7 shadow-[18px_0_45px_rgba(14,49,56,.05)] backdrop-blur-xl lg:block">
-        <SidebarPanel active={active} user={user} counts={counts} />
+        <SidebarPanel active={active} user={user} counts={counts} isPreview={isPreview} />
       </aside>
       <main className="min-w-0 flex-1 px-4 pb-5 pt-3 lg:ml-[267px] lg:px-5">
         <Topbar user={user} onSignOut={onSignOut} isPreview={isPreview} counts={counts} />
@@ -589,7 +600,7 @@ function PortalShell({
   );
 }
 
-function SidebarPanel({ active, user, counts, onNavigate }: { active: string; user: PortalUser; counts: PortalCounts; onNavigate?: () => void }) {
+function SidebarPanel({ active, user, counts, isPreview, onNavigate }: { active: string; user: PortalUser; counts: PortalCounts; isPreview: boolean; onNavigate?: () => void }) {
   return (
     <div className="relative flex h-full flex-col">
       <div className="mb-6 text-center">
@@ -624,8 +635,8 @@ function SidebarPanel({ active, user, counts, onNavigate }: { active: string; us
         <Link href="/portal/profile" onClick={onNavigate} className="soft-card flex h-[82px] items-center gap-3 rounded-2xl p-4">
           <Avatar src={user.profilePhotoUrl} size="md" />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">Hello, {user.greetingName}</div>
-            <div className="text-sm text-[var(--text-secondary)]">View Profile</div>
+            <div className="font-semibold">Hello, {isPreview ? "Demo Family" : user.greetingName}</div>
+            <div className="text-sm text-[var(--text-secondary)]">{isPreview ? "Preview Data" : "View Profile"}</div>
           </div>
           <ChevronDown size={18} className="text-[var(--deep-teal)]" />
         </Link>
@@ -642,7 +653,7 @@ function Topbar({ user, onSignOut, isPreview, counts }: { user: PortalUser; onSi
   return (
     <div className="fixed right-4 top-4 z-40 flex items-center justify-end gap-2 sm:right-10 sm:top-6 sm:gap-3">
       <button className="relative rounded-full p-2 text-[var(--text-primary)]"><Bell /><span className="absolute right-0 top-0 grid h-5 w-5 place-items-center rounded-full bg-[var(--coral)] text-[10px] font-bold text-white">{counts.notifications}</span></button>
-      <Link href="/portal/profile" className="soft-card hidden h-11 min-w-[185px] items-center justify-center gap-3 rounded-full px-6 font-semibold sm:flex">Welcome, {user.greetingName} <ChevronDown size={16} className="text-[var(--gold)]" /></Link>
+      <Link href="/portal/profile" className="soft-card hidden h-11 min-w-[185px] items-center justify-center gap-3 rounded-full px-6 font-semibold sm:flex">{isPreview ? "Demo Portal" : `Welcome, ${user.greetingName}`} <ChevronDown size={16} className="text-[var(--gold)]" /></Link>
       {isPreview ? (
         <>
           <Link href="/portal/login" className="h-10 rounded-full border border-[var(--border-warm)] bg-white px-4 py-2 text-sm font-semibold text-[var(--deep-teal)] shadow-sm">Log In</Link>
@@ -826,6 +837,47 @@ function Progress({ value, label }: { value: number; label?: string }) {
   return <div className="mt-5"><div className="h-3 overflow-hidden rounded-full bg-[#e9e3dd]"><div className="h-full rounded-full bg-[var(--deep-teal)]" style={{ width: `${value}%` }} /></div><div className="mt-2 flex justify-between text-sm"><span className="text-[var(--success)]">{label}</span><span>{value}%</span></div></div>;
 }
 
+function BuyerDataPendingPage({ active, user }: { active: string; user: PortalUser }) {
+  const title = routeTitles[active] ?? "Portal";
+  return (
+    <>
+      <PageHeader
+        title={title}
+        description={`${user.greetingName}, this page will populate from your buyer-linked Zoho records once your portal account is matched to an adoption record.`}
+        script="Your private portal is being prepared with care."
+        badge="Secure Buyer View"
+      />
+      <div className="grid gap-5 xl:grid-cols-[1fr_360px]">
+        <Card>
+          <CardTitle icon={<ShieldCheck />} title="No Buyer Records Linked Yet" />
+          <p className="max-w-3xl text-[var(--text-secondary)]">
+            We found your portal profile, but no live buyer-linked records are available for this section yet. Demo puppy, payment, document,
+            transportation, and message data is intentionally hidden after login so authenticated buyers never see placeholder records as if
+            they were real.
+          </p>
+          <div className="mt-5 grid gap-4 md:grid-cols-3">
+            <Field k="Buyer" v={user.displayName} />
+            <Field k="Email" v={user.email} />
+            <Field k="Phone" v={user.phone} />
+          </div>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button variant="secondary" href="/portal/profile">Review My Profile</Button>
+            <Button variant="secondary" href="/portal/messages">Message Breeder</Button>
+          </div>
+        </Card>
+        <Card>
+          <CardTitle icon={<FileText />} title="Expected Zoho Sources" />
+          <MiniRow left="Buyer" right="Contacts" />
+          <MiniRow left="Adoption" right="Deals" />
+          <MiniRow left="Puppy" right="Puppies" />
+          <MiniRow left="Payments" right="Payments / Finance_Payments" />
+          <MiniRow left="Pickup or Delivery" right="Deals / Appointments__s" />
+        </Card>
+      </div>
+    </>
+  );
+}
+
 function ApplicationPage({ user }: { user: PortalUser }) {
   const fullAddress = `${user.mailingAddress}, ${user.city}, ${user.state} ${user.postalCode}`;
   return <><PageHeader title="Your Puppy Application" description="This is where your family's journey begins. We're so glad you're here! Please review your application details below." script="Tiny hearts, big love." badge="Under Review" /><Timeline labels={["Started\nMay 12", "Under Review\nMay 16", "References", "Approval", "Complete"]} current={1} /><div className="grid gap-6 xl:grid-cols-[1fr_380px]"><div className="space-y-5"><Card><CardTitle icon={<ClipboardIcon />} title="Application Status" /><div className="grid gap-5 md:grid-cols-[1fr_260px]"><div><div className="grid grid-cols-3 gap-6"><Field k="Submitted On" v="May 16, 2025" /><Field k="Puppy Preference" v="Long Coat • Female\nChocolates & Creams" /><Field k="Next Step" v="References Check\nWe'll be in touch soon!" /></div><div className="mt-5 rounded-2xl bg-[var(--soft-cream)] p-5">♡ Thank you! We're carefully reviewing your application and appreciate the thought and care you've put into it.</div></div><Image src={images.puppy} alt="" width={260} height={160} className="rounded-2xl object-cover" /></div></Card><div className="grid gap-5 md:grid-cols-3"><InfoCard title="Applicant Details" rows={[`Full Name|${user.displayName}`,`Email Address|${user.email}`,`Phone Number|${user.phone}`,`Address|${fullAddress}`,`Household Size|${user.householdSize}`,`Preferred Contact|${user.preferredContactMethod}`]} /><InfoCard title="Lifestyle & Home" rows={["Own or Rent|Own",`Fenced Yard|${user.fencedYard}`,`Children in Home|${user.childrenInHome}`,"Other Pets|1 Small Dog","Work Schedule|Hybrid","Experience w/ Chihuahuas|First-time owner"]} /><InfoCard title="Puppy Preferences" rows={["Gender Preference|Female","Coat Type|Long Coat","Color Preference|Chocolates & Creams","Puppy Goal|Companion","Ideal Timeline|June - July 2025"]} /></div><Card><CardTitle icon={<FileText />} title="References & Documents" action="View All" /><div className="grid gap-5 md:grid-cols-3"><div>{["Personal Reference - Emily Davis|Submitted","Veterinarian - Blue Ridge Vet Clinic|Submitted","Employer - Roanoke Health System|Pending"].map((r)=><MiniRow key={r} left={r.split("|")[0]} right={r.split("|")[1]} />)}</div><div>{["Puppy Application|Submitted","Photo ID|Submitted","Proof of Residence|Submitted","Vet Reference Form|Pending"].map((r)=><MiniRow key={r} left={r.split("|")[0]} right={r.split("|")[1]} />)}</div><div className="grid place-items-center rounded-2xl border border-dashed border-[var(--gold)] p-6 text-center"><Upload /><b>Upload Document</b><span className="text-sm text-[var(--text-secondary)]">PDF, JPG, or PNG • Max 10MB</span></div></div></Card><div className="grid gap-4 md:grid-cols-3"><Button>Update Application<ArrowRight /></Button><Button variant="secondary">Save Changes</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></div><SideApplication /></div></>;
@@ -834,7 +886,7 @@ function ApplicationPage({ user }: { user: PortalUser }) {
 function SideApplication() { return <div className="space-y-5"><Card><CardTitle title="What Happens Next?" /><Timeline vertical labels={["Application Review\nWe're reviewing your details with care.","References Check\nWe'll reach out to your references.","Phone Interview\nA quick chat to get to know you better.","Final Decision\nWe'll contact you with our decision."]} current={1} /><div className="mt-4 rounded-2xl bg-[var(--blush-light)] p-5"><b>Our Promise to You</b><p className="mt-2 text-sm">Every puppy deserves the perfect home. Thank you for being part of our family.</p><p className="script-accent mt-3 text-xl">Southwest Virginia Chihuahua</p></div></Card><Card><CardTitle title="Need to Update Something?" /><p className="text-[var(--text-secondary)]">You can edit most sections of your application anytime before approval.</p><Button variant="secondary">Update Application</Button></Card></div>; }
 
 function MyPuppyPage() {
-  return <><PageHeader title="My Puppy" description="Follow Luna Belle's journey as she grows. From milestones and care updates to health and personality, we're so happy to share every step with you." script="Tiny heart, big personality." badge="Growing & Thriving" /><div className="grid gap-5 xl:grid-cols-[1.15fr_1.25fr_.75fr]"><Card className="overflow-hidden"><div className="grid gap-6 md:grid-cols-[150px_1fr]"><Image src={images.puppy} alt="" width={160} height={160} className="h-36 w-36 rounded-full object-cover" /><div className="min-w-0"><h2 className="font-serif-display text-4xl">Luna Belle ♡</h2><p>{samplePuppy.breed}</p><div className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><Field k="12 Weeks Old" v="Born Apr 10, 2025" /><Field k="Est. Go-Home Window" v={samplePuppy.goHomeWindow} /><Field k="Current Weight" v={samplePuppy.weight} /><Field k="Microchip Status" v="Registered" /><Field k="Expected Adult Size" v="Toy (4-6 lbs)" /><Field k="Health Status" v="Excellent" /></div></div></div><div className="mt-5 flex flex-wrap gap-3">{samplePuppy.personality.map(p=><Badge key={p} tone="gold">{p}</Badge>)}</div></Card><Card><CardTitle icon={<PawPrint />} title="Growth Timeline" action="View Full Timeline" /><Timeline labels={milestones.slice(0,8).map(m=>`${m[0]}\n${m[1]}`)} current={6} /><div className="mt-5 rounded-2xl bg-[var(--teal-soft)]/45 p-4"><Badge>Current Stage: Growing & Thriving</Badge><p className="mt-2 text-sm">Luna is healthy, active, and full of personality! We're focusing on socialization, playtime, and building confidence each day.</p></div></Card><Card><CardTitle title="At a Glance" /><MiniRow left="Current Stage" right="Growing & Thriving" /><MiniRow left="Next Milestone" sub="Jun 12 - 18, 2025" right="Go Home Day" /><MiniRow left="Feeding" right="3 Small Meals Daily" /><MiniRow left="Sleep" right="18 - 20 hrs / day" /><MiniRow left="Favorite Activity" right="Tug & Cuddle Time" /><p className="script-accent mt-4 text-xl">Luna Belle is bright, affectionate, and always ready to play!</p></Card></div><div className="mt-5 grid gap-5 xl:grid-cols-4"><InfoCard title="Care Overview" rows={["Feeding Schedule|3 small meals daily","Sleep|18-20 hours per day","Teething Stage|Baby teeth coming in","Developmental Note|Learning, exploring & bonding daily"]} /><InfoCard title="Health & Wellness" rows={["First Vet Visit|May 22, 2025 • Completed","DHPP Vaccination #1|May 24, 2025 • Completed","Deworming|May 22, 2025 • Completed","Wellness Check|Next on Jun 7, 2025 • Upcoming"]} /><InfoCard title="Weight Tracker" rows={["May 24, 2025|12 weeks • 2.2 lbs","May 17, 2025|11 weeks • 2.0 lbs","May 10, 2025|10 weeks • 1.7 lbs","May 3, 2025|9 weeks • 1.4 lbs","Trend|+0.8 lbs in 3 weeks"]} /><Card><CardTitle title="Latest Puppy Photos" action="View All" /><div className="grid grid-cols-3 gap-3">{[images.puppy, images.puppy2, images.puppy3].map((i,idx)=><Image key={i} src={i} alt="" width={180} height={150} className="h-32 rounded-xl object-cover" />)}</div></Card><InfoCard title="Temperament & Traits" rows={["Confidence|Bold & self-assured","Affection|Loves cuddles & attention","Curiosity|Explores with bright eyes","Playfulness|Loves toys & interactive fun"]} /><InfoCard title="Go-Home Readiness" rows={["Health & Vet Requirements|Completed","Vaccinations Up to Date|Completed","Socialization & Enrichment|Completed","Microchip Registered|Completed","Final Wellness Check|In Progress","Health Certificate|In Progress","Travel Prep & Packing|Remaining","Go-Home Orientation|Remaining"]} /><Card className="xl:col-span-2"><CardTitle title="Quick Actions" /><div className="grid gap-4 md:grid-cols-3"><Button variant="secondary" href="/portal/pupdates">View Pupdates</Button><Button variant="secondary">Download Care Guide</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></Card></div></>;
+  return <><PageHeader title="My Puppy" description="Follow Luna Belle's journey as she grows. From milestones and care updates to health and personality, we're so happy to share every step with you." script="Tiny heart, big personality." badge="Growing & Thriving" /><div className="grid gap-5 xl:grid-cols-[minmax(500px,.95fr)_minmax(0,1.35fr)]"><Card className="overflow-hidden"><div className="grid gap-6 md:grid-cols-[150px_1fr]"><Image src={images.puppy} alt="" width={160} height={160} className="h-36 w-36 rounded-full object-cover" /><div className="min-w-0"><h2 className="font-serif-display text-4xl">Luna Belle ♡</h2><p className="break-words">{samplePuppy.breed}</p><div className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><Field k="12 Weeks Old" v="Born Apr 10, 2025" /><Field k="Est. Go-Home Window" v={samplePuppy.goHomeWindow} /><Field k="Current Weight" v={samplePuppy.weight} /><Field k="Microchip Status" v="Registered" /><Field k="Expected Adult Size" v="Toy (4-6 lbs)" /><Field k="Health Status" v="Excellent" /></div></div></div><div className="mt-5 flex flex-wrap gap-3">{samplePuppy.personality.map(p=><Badge key={p} tone="gold">{p}</Badge>)}</div></Card><Card><CardTitle icon={<PawPrint />} title="Growth Timeline" action="View Full Timeline" /><Timeline labels={milestones.slice(0,8).map(m=>`${m[0]}\n${m[1]}`)} current={6} /><div className="mt-5 rounded-2xl bg-[var(--teal-soft)]/45 p-4"><Badge>Current Stage: Growing & Thriving</Badge><p className="mt-2 text-sm">Luna is healthy, active, and full of personality! We're focusing on socialization, playtime, and building confidence each day.</p></div></Card><Card className="xl:col-span-2"><CardTitle title="At a Glance" /><div className="grid gap-x-8 md:grid-cols-2 xl:grid-cols-5"><MiniRow left="Current Stage" right="Growing & Thriving" /><MiniRow left="Next Milestone" sub="Jun 12 - 18, 2025" right="Go Home Day" /><MiniRow left="Feeding" right="3 Small Meals Daily" /><MiniRow left="Sleep" right="18 - 20 hrs / day" /><MiniRow left="Favorite Activity" right="Tug & Cuddle Time" /></div><p className="script-accent mt-4 text-xl">Luna Belle is bright, affectionate, and always ready to play!</p></Card></div><div className="mt-5 grid gap-5 xl:grid-cols-4"><InfoCard title="Care Overview" rows={["Feeding Schedule|3 small meals daily","Sleep|18-20 hours per day","Teething Stage|Baby teeth coming in","Developmental Note|Learning, exploring & bonding daily"]} /><InfoCard title="Health & Wellness" rows={["First Vet Visit|May 22, 2025 • Completed","DHPP Vaccination #1|May 24, 2025 • Completed","Deworming|May 22, 2025 • Completed","Wellness Check|Next on Jun 7, 2025 • Upcoming"]} /><InfoCard title="Weight Tracker" rows={["May 24, 2025|12 weeks • 2.2 lbs","May 17, 2025|11 weeks • 2.0 lbs","May 10, 2025|10 weeks • 1.7 lbs","May 3, 2025|9 weeks • 1.4 lbs","Trend|+0.8 lbs in 3 weeks"]} /><Card><CardTitle title="Latest Puppy Photos" action="View All" /><div className="grid grid-cols-3 gap-3">{[images.puppy, images.puppy2, images.puppy3].map((i,idx)=><Image key={i} src={i} alt="" width={180} height={150} className="h-32 rounded-xl object-cover" />)}</div></Card><InfoCard title="Temperament & Traits" rows={["Confidence|Bold & self-assured","Affection|Loves cuddles & attention","Curiosity|Explores with bright eyes","Playfulness|Loves toys & interactive fun"]} /><InfoCard title="Go-Home Readiness" rows={["Health & Vet Requirements|Completed","Vaccinations Up to Date|Completed","Socialization & Enrichment|Completed","Microchip Registered|Completed","Final Wellness Check|In Progress","Health Certificate|In Progress","Travel Prep & Packing|Remaining","Go-Home Orientation|Remaining"]} /><Card className="xl:col-span-2"><CardTitle title="Quick Actions" /><div className="grid gap-4 md:grid-cols-3"><Button variant="secondary" href="/portal/pupdates">View Pupdates</Button><Button variant="secondary">Download Care Guide</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></Card></div></>;
 }
 
 function PupdatesPage() {
