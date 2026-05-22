@@ -21,6 +21,7 @@ import {
   Home,
   Lock,
   Mail,
+  Menu,
   MapPin,
   MessageCircle,
   MoreVertical,
@@ -30,8 +31,10 @@ import {
   Send,
   ShieldCheck,
   Upload,
-  UserRound
+  UserRound,
+  X
 } from "lucide-react";
+import type { PortalCounts } from "@/lib/portal-bff";
 import { supabase } from "@/lib/supabase";
 import {
   brand,
@@ -54,6 +57,14 @@ type AuthMode = "login" | "signup";
 
 const authStorageKey = "swva-puppy-portal-session";
 const authUsersStorageKey = "swva-puppy-portal-users";
+
+const fallbackCounts: PortalCounts = {
+  notifications: 5,
+  pupdates: 3,
+  messages: 2,
+  documentsReady: 1,
+  paymentsDue: 1
+};
 
 const routeTitles: Record<string, string> = {
   overview: "Overview",
@@ -90,10 +101,11 @@ export function PortalApp({ slug }: { slug: string }) {
 
   const portalUser = auth.user ?? sampleUser;
   const isPreview = !auth.user;
+  const counts = usePortalCounts(portalUser, isPreview);
 
   return (
     <div className="min-h-screen bg-[var(--ivory)] text-[var(--text-primary)]">
-      <PortalShell active={active} user={portalUser} onSignOut={auth.signOut} isPreview={isPreview}>
+      <PortalShell active={active} user={portalUser} onSignOut={auth.signOut} isPreview={isPreview} counts={counts}>
         {active === "overview" && <OverviewPage user={portalUser} />}
         {active === "application" && <ApplicationPage user={portalUser} />}
         {active === "my-puppy" && <MyPuppyPage />}
@@ -230,6 +242,50 @@ function usePortalAuth() {
   }
 
   return { user, loading, login, signup, useMockPortal, signOut };
+}
+
+function usePortalCounts(user: PortalUser, isPreview: boolean) {
+  const [counts, setCounts] = useState<PortalCounts>(fallbackCounts);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadCounts() {
+      try {
+        const headers: Record<string, string> = {};
+        if (!isPreview) {
+          const { data } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+          const token = data.session?.access_token;
+          if (token) {
+            headers.authorization = `Bearer ${token}`;
+          } else {
+            headers["x-portal-mock-email"] = user.email;
+          }
+        }
+
+        const response = await fetch(`/api/portal/overview${isPreview ? "?preview=1" : ""}`, {
+          headers,
+          cache: "no-store"
+        });
+        if (!response.ok) return;
+
+        const payload = (await response.json()) as { counts?: Partial<PortalCounts> };
+        if (isMounted && payload.counts) {
+          setCounts({ ...fallbackCounts, ...payload.counts });
+        }
+      } catch {
+        if (isMounted) setCounts(fallbackCounts);
+      }
+    }
+
+    loadCounts();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isPreview, user.email]);
+
+  return counts;
 }
 
 type SignupInput = {
@@ -491,68 +547,102 @@ function PortalShell({
   children,
   user,
   onSignOut,
-  isPreview
+  isPreview,
+  counts
 }: {
   active: string;
   children: React.ReactNode;
   user: PortalUser;
   onSignOut: () => void;
   isPreview: boolean;
+  counts: PortalCounts;
 }) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   return (
     <div className="mx-auto flex min-h-screen max-w-[1672px]">
+      <button
+        type="button"
+        onClick={() => setDrawerOpen((open) => !open)}
+        className="fixed left-4 top-4 z-50 grid h-11 w-11 place-items-center rounded-full border border-[var(--border-warm)] bg-white text-[var(--deep-teal)] shadow-lg lg:hidden"
+        aria-label="Toggle portal navigation"
+      >
+        {drawerOpen ? <X size={22} /> : <Menu size={22} />}
+      </button>
+
+      {drawerOpen ? (
+        <div className="fixed inset-0 z-40 bg-[rgba(14,49,56,.22)] backdrop-blur-sm lg:hidden" onClick={() => setDrawerOpen(false)}>
+          <aside className="h-full w-[288px] border-r border-[var(--border-warm)] bg-[rgba(255,253,252,.98)] px-3 py-7 shadow-[18px_0_45px_rgba(14,49,56,.13)]" onClick={(event) => event.stopPropagation()}>
+            <SidebarPanel active={active} user={user} counts={counts} onNavigate={() => setDrawerOpen(false)} />
+          </aside>
+        </div>
+      ) : null}
+
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[267px] border-r border-[var(--border-warm)] bg-[rgba(255,253,252,.95)] px-3 py-7 shadow-[18px_0_45px_rgba(14,49,56,.05)] backdrop-blur-xl lg:block">
-        <div className="mb-6 text-center">
-          <div className="mx-auto mb-2 grid h-14 w-14 place-items-center rounded-full text-[var(--gold)]">
-            <PawPrint size={43} strokeWidth={1.35} />
-          </div>
-          <div className="font-serif-display text-[29px] uppercase leading-[.9] tracking-[0.12em]">Southwest<br />Virginia</div>
-          <div className="mt-2 text-[13px] font-semibold uppercase tracking-[0.47em]">Chihuahua</div>
-          <div className="mt-4 font-serif-display text-[30px] text-[var(--gold)]">My Puppy Portal</div>
-          <div className="mx-auto mt-2 flex w-36 items-center justify-center gap-2 text-[var(--gold)]"><span className="h-px flex-1 bg-[var(--gold)]/45" /><Heart size={13} /><span className="h-px flex-1 bg-[var(--gold)]/45" /></div>
-        </div>
-        <nav className="space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const selected = item.key === active || (active === "overview" && item.key === "overview");
-            return (
-              <Link key={item.key} href={item.href} className={`flex h-11 items-center gap-3 rounded-full px-6 text-[14px] font-semibold transition ${selected ? "bg-[var(--teal-soft)]/70 text-[var(--deep-teal)] shadow-sm" : "text-[var(--text-primary)] hover:bg-white"}`}>
-                <Icon size={18} strokeWidth={1.65} />
-                <span className="flex-1">{item.label}</span>
-                {item.badge ? <span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--coral)] text-[12px] font-bold text-white">{item.badge}</span> : null}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="absolute bottom-7 left-3 right-3 space-y-4">
-          <Link href="/portal/profile" className="soft-card flex h-[82px] items-center gap-3 rounded-2xl p-4">
-            <Avatar src={user.profilePhotoUrl} size="md" />
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold">Hello, {user.greetingName}</div>
-              <div className="text-sm text-[var(--text-secondary)]">View Profile</div>
-            </div>
-            <ChevronDown size={18} className="text-[var(--deep-teal)]" />
-          </Link>
-          <div className="soft-card flex h-[91px] items-center gap-4 rounded-2xl p-5">
-            <div className="grid h-12 w-12 place-items-center rounded-full border border-[var(--deep-teal)]/25 text-[var(--deep-teal)]"><MessageCircle size={25} /></div>
-            <div><div className="font-semibold text-[var(--deep-teal)]">Need Help?</div><div className="text-sm text-[var(--deep-teal)]">We're here for you!</div></div>
-          </div>
-        </div>
+        <SidebarPanel active={active} user={user} counts={counts} />
       </aside>
       <main className="min-w-0 flex-1 px-4 pb-5 pt-3 lg:ml-[267px] lg:px-5">
-        <Topbar user={user} onSignOut={onSignOut} isPreview={isPreview} />
+        <Topbar user={user} onSignOut={onSignOut} isPreview={isPreview} counts={counts} />
         <div className="mx-auto max-w-[1337px]">{children}</div>
       </main>
     </div>
   );
 }
 
-function Topbar({ user, onSignOut, isPreview }: { user: PortalUser; onSignOut: () => void; isPreview: boolean }) {
+function SidebarPanel({ active, user, counts, onNavigate }: { active: string; user: PortalUser; counts: PortalCounts; onNavigate?: () => void }) {
   return (
-    <div className="fixed right-10 top-6 z-40 flex items-center justify-end gap-3">
-      <button className="relative rounded-full p-2 text-[var(--text-primary)]"><Bell /><span className="absolute right-0 top-0 grid h-5 w-5 place-items-center rounded-full bg-[var(--coral)] text-[10px] font-bold text-white">5</span></button>
-      {isPreview ? <span className="hidden rounded-full border border-[var(--gold)]/30 bg-white px-4 py-2 text-sm font-semibold text-[var(--gold)] shadow-sm md:inline-flex">Preview Mode</span> : null}
-      <Link href="/portal/profile" className="soft-card flex h-11 min-w-[185px] items-center justify-center gap-3 rounded-full px-6 font-semibold">Welcome, {user.greetingName} <ChevronDown size={16} className="text-[var(--gold)]" /></Link>
+    <div className="relative flex h-full flex-col">
+      <div className="mb-6 text-center">
+        <div className="mx-auto mb-2 grid h-14 w-14 place-items-center rounded-full text-[var(--gold)]">
+          <PawPrint size={43} strokeWidth={1.35} />
+        </div>
+        <div className="font-serif-display text-[29px] uppercase leading-[.9] tracking-[0.12em]">Southwest<br />Virginia</div>
+        <div className="mt-2 text-[13px] font-semibold uppercase tracking-[0.47em]">Chihuahua</div>
+        <div className="mt-4 font-serif-display text-[30px] text-[var(--gold)]">My Puppy Portal</div>
+        <div className="mx-auto mt-2 flex w-36 items-center justify-center gap-2 text-[var(--gold)]"><span className="h-px flex-1 bg-[var(--gold)]/45" /><Heart size={13} /><span className="h-px flex-1 bg-[var(--gold)]/45" /></div>
+      </div>
+      <nav className="space-y-1">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const selected = item.key === active || (active === "overview" && item.key === "overview");
+          const badge = item.key === "pupdates" ? counts.pupdates : item.key === "messages" ? counts.messages : 0;
+          return (
+            <Link
+              key={item.key}
+              href={item.href}
+              onClick={onNavigate}
+              className={`flex h-11 items-center gap-3 rounded-full px-6 text-[14px] font-semibold transition ${selected ? "bg-[var(--teal-soft)]/70 text-[var(--deep-teal)] shadow-sm" : "text-[var(--text-primary)] hover:bg-white"}`}
+            >
+              <Icon size={18} strokeWidth={1.65} />
+              <span className="flex-1">{item.label}</span>
+              {badge > 0 ? <span className="grid h-6 w-6 place-items-center rounded-full bg-[var(--coral)] text-[12px] font-bold text-white">{badge}</span> : null}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="mt-auto space-y-4 pt-6">
+        <Link href="/portal/profile" onClick={onNavigate} className="soft-card flex h-[82px] items-center gap-3 rounded-2xl p-4">
+          <Avatar src={user.profilePhotoUrl} size="md" />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">Hello, {user.greetingName}</div>
+            <div className="text-sm text-[var(--text-secondary)]">View Profile</div>
+          </div>
+          <ChevronDown size={18} className="text-[var(--deep-teal)]" />
+        </Link>
+        <div className="soft-card flex h-[91px] items-center gap-4 rounded-2xl p-5">
+          <div className="grid h-12 w-12 place-items-center rounded-full border border-[var(--deep-teal)]/25 text-[var(--deep-teal)]"><MessageCircle size={25} /></div>
+          <div><div className="font-semibold text-[var(--deep-teal)]">Need Help?</div><div className="text-sm text-[var(--deep-teal)]">We're here for you!</div></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Topbar({ user, onSignOut, isPreview, counts }: { user: PortalUser; onSignOut: () => void; isPreview: boolean; counts: PortalCounts }) {
+  return (
+    <div className="fixed right-4 top-4 z-40 flex items-center justify-end gap-2 sm:right-10 sm:top-6 sm:gap-3">
+      <button className="relative rounded-full p-2 text-[var(--text-primary)]"><Bell /><span className="absolute right-0 top-0 grid h-5 w-5 place-items-center rounded-full bg-[var(--coral)] text-[10px] font-bold text-white">{counts.notifications}</span></button>
+      <Link href="/portal/profile" className="soft-card hidden h-11 min-w-[185px] items-center justify-center gap-3 rounded-full px-6 font-semibold sm:flex">Welcome, {user.greetingName} <ChevronDown size={16} className="text-[var(--gold)]" /></Link>
       {isPreview ? (
         <>
           <Link href="/portal/login" className="h-10 rounded-full border border-[var(--border-warm)] bg-white px-4 py-2 text-sm font-semibold text-[var(--deep-teal)] shadow-sm">Log In</Link>
@@ -620,7 +710,7 @@ function Button({ children, variant = "primary", href = "#" }: { children: React
 }
 
 function MiniRow({ left, right, sub, icon }: { left: string; right?: string; sub?: string; icon?: React.ReactNode }) {
-  return <div className="flex items-center gap-3 border-b border-[var(--border-warm)]/75 py-2 last:border-0"><span className="text-[var(--deep-teal)]">{icon}</span><div className="min-w-0 flex-1"><div className="text-[14px] font-semibold">{left}</div>{sub && <div className="text-[12.5px] text-[var(--text-secondary)]">{sub}</div>}</div>{right && <div className="text-sm font-semibold text-[var(--deep-teal)]">{right}</div>}</div>;
+  return <div className="flex items-start gap-3 border-b border-[var(--border-warm)]/75 py-2 last:border-0"><span className="mt-0.5 shrink-0 text-[var(--deep-teal)]">{icon}</span><div className="min-w-0 flex-1"><div className="break-words text-[14px] font-semibold">{left}</div>{sub && <div className="whitespace-pre-line break-words text-[12.5px] text-[var(--text-secondary)]">{sub}</div>}</div>{right && <div className="max-w-[58%] whitespace-pre-line break-words text-right text-sm font-semibold text-[var(--deep-teal)]">{right}</div>}</div>;
 }
 
 function OverviewPage({ user }: { user: PortalUser }) {
@@ -635,7 +725,7 @@ function OverviewPage({ user }: { user: PortalUser }) {
             <span className="script-accent inline-block text-[48px] leading-[1.05]">puppy journey</span>
           </h1>
           <p className="mt-5 max-w-[410px] text-[17px] leading-8 text-[var(--text-secondary)]">
-            Your one-stop place for everything about your puppy-updates, documents, payments, and milestones-all in one beautiful place.
+            Your one-stop place for everything about your puppy updates, documents, payments, and milestones — all in one beautiful place.
           </p>
           <div className="mt-5">
             <Button href="/portal/my-puppy"><Heart size={18} />View My Puppy<ChevronRight size={18} /></Button>
@@ -738,29 +828,29 @@ function Progress({ value, label }: { value: number; label?: string }) {
 
 function ApplicationPage({ user }: { user: PortalUser }) {
   const fullAddress = `${user.mailingAddress}, ${user.city}, ${user.state} ${user.postalCode}`;
-  return <><PageHeader title="Your Puppy Application" description="This is where your family's journey begins. We're so glad you're here! Please review your application details below." script="Tiny hearts, big love." badge="Under Review" /><Timeline labels={["Started\nMay 12", "Under Review\nMay 16", "References", "Approval", "Complete"]} current={1} /><div className="grid gap-6 xl:grid-cols-[1fr_380px]"><div className="space-y-5"><Card><CardTitle icon={<ClipboardIcon />} title="Application Status" /><div className="grid gap-5 md:grid-cols-[1fr_260px]"><div><div className="grid grid-cols-3 gap-6"><Field k="Submitted On" v="May 16, 2025" /><Field k="Puppy Preference" v="Long Coat • Female\nChocolates & Creams" /><Field k="Next Step" v="References Check\nWe'll be in touch soon!" /></div><div className="mt-5 rounded-2xl bg-[var(--soft-cream)] p-5">♡ Thank you! We're carefully reviewing your application and appreciate the thought and care you've put into it.</div></div><Image src={images.puppy} alt="" width={260} height={160} className="rounded-2xl object-cover" /></div></Card><div className="grid gap-5 md:grid-cols-3"><InfoCard title="Applicant Details" rows={[`Full Name|${user.displayName}`,`Email Address|${user.email}`,`Phone Number|${user.phone}`,`Address|${fullAddress}`,`Household Size|${user.householdSize}`,`Preferred Contact|${user.preferredContactMethod}`]} /><InfoCard title="Lifestyle & Home" rows={["Own or Rent|Own",`Fenced Yard|${user.fencedYard}`,`Children in Home|${user.childrenInHome}`,"Other Pets|1 Small Dog","Work Schedule|Hybrid","Experience w/ Chihuahuas|First-time owner"]} /><InfoCard title="Puppy Preferences" rows={["Gender Preference|Female","Coat Type|Long Coat","Color Preference|Chocolates & Creams","Puppy Goal|Companion","Ideal Timeline|June - July 2025"]} /></div><Card><CardTitle icon={<FileText />} title="References & Documents" action="View All" /><div className="grid gap-5 md:grid-cols-3"><div>{["Personal Reference - Emily Davis|Submitted","Veterinarian - Blue Ridge Vet Clinic|Submitted","Employer - Roanoke Health System|Pending"].map((r)=><MiniRow key={r} left={r.split("|")[0]} right={r.split("|")[1]} />)}</div><div>{["Puppy Application|Submitted","Photo ID|Submitted","Proof of Residence|Submitted","Vet Reference Form|Pending"].map((r)=><MiniRow key={r} left={r.split("|")[0]} right={r.split("|")[1]} />)}</div><div className="grid place-items-center rounded-2xl border border-dashed border-[var(--gold)] p-6 text-center"><Upload /><b>Upload Document</b><span className="text-sm text-[var(--text-secondary)]">PDF, JPG, or PNG • Max 10MB</span></div></div></Card><div className="grid gap-4 md:grid-cols-3"><Button>Continue Application<ArrowRight /></Button><Button variant="secondary">Save Changes</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></div><SideApplication /></div></>;
+  return <><PageHeader title="Your Puppy Application" description="This is where your family's journey begins. We're so glad you're here! Please review your application details below." script="Tiny hearts, big love." badge="Under Review" /><Timeline labels={["Started\nMay 12", "Under Review\nMay 16", "References", "Approval", "Complete"]} current={1} /><div className="grid gap-6 xl:grid-cols-[1fr_380px]"><div className="space-y-5"><Card><CardTitle icon={<ClipboardIcon />} title="Application Status" /><div className="grid gap-5 md:grid-cols-[1fr_260px]"><div><div className="grid grid-cols-3 gap-6"><Field k="Submitted On" v="May 16, 2025" /><Field k="Puppy Preference" v="Long Coat • Female\nChocolates & Creams" /><Field k="Next Step" v="References Check\nWe'll be in touch soon!" /></div><div className="mt-5 rounded-2xl bg-[var(--soft-cream)] p-5">♡ Thank you! We're carefully reviewing your application and appreciate the thought and care you've put into it.</div></div><Image src={images.puppy} alt="" width={260} height={160} className="rounded-2xl object-cover" /></div></Card><div className="grid gap-5 md:grid-cols-3"><InfoCard title="Applicant Details" rows={[`Full Name|${user.displayName}`,`Email Address|${user.email}`,`Phone Number|${user.phone}`,`Address|${fullAddress}`,`Household Size|${user.householdSize}`,`Preferred Contact|${user.preferredContactMethod}`]} /><InfoCard title="Lifestyle & Home" rows={["Own or Rent|Own",`Fenced Yard|${user.fencedYard}`,`Children in Home|${user.childrenInHome}`,"Other Pets|1 Small Dog","Work Schedule|Hybrid","Experience w/ Chihuahuas|First-time owner"]} /><InfoCard title="Puppy Preferences" rows={["Gender Preference|Female","Coat Type|Long Coat","Color Preference|Chocolates & Creams","Puppy Goal|Companion","Ideal Timeline|June - July 2025"]} /></div><Card><CardTitle icon={<FileText />} title="References & Documents" action="View All" /><div className="grid gap-5 md:grid-cols-3"><div>{["Personal Reference - Emily Davis|Submitted","Veterinarian - Blue Ridge Vet Clinic|Submitted","Employer - Roanoke Health System|Pending"].map((r)=><MiniRow key={r} left={r.split("|")[0]} right={r.split("|")[1]} />)}</div><div>{["Puppy Application|Submitted","Photo ID|Submitted","Proof of Residence|Submitted","Vet Reference Form|Pending"].map((r)=><MiniRow key={r} left={r.split("|")[0]} right={r.split("|")[1]} />)}</div><div className="grid place-items-center rounded-2xl border border-dashed border-[var(--gold)] p-6 text-center"><Upload /><b>Upload Document</b><span className="text-sm text-[var(--text-secondary)]">PDF, JPG, or PNG • Max 10MB</span></div></div></Card><div className="grid gap-4 md:grid-cols-3"><Button>Update Application<ArrowRight /></Button><Button variant="secondary">Save Changes</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></div><SideApplication /></div></>;
 }
 
 function SideApplication() { return <div className="space-y-5"><Card><CardTitle title="What Happens Next?" /><Timeline vertical labels={["Application Review\nWe're reviewing your details with care.","References Check\nWe'll reach out to your references.","Phone Interview\nA quick chat to get to know you better.","Final Decision\nWe'll contact you with our decision."]} current={1} /><div className="mt-4 rounded-2xl bg-[var(--blush-light)] p-5"><b>Our Promise to You</b><p className="mt-2 text-sm">Every puppy deserves the perfect home. Thank you for being part of our family.</p><p className="script-accent mt-3 text-xl">Southwest Virginia Chihuahua</p></div></Card><Card><CardTitle title="Need to Update Something?" /><p className="text-[var(--text-secondary)]">You can edit most sections of your application anytime before approval.</p><Button variant="secondary">Update Application</Button></Card></div>; }
 
 function MyPuppyPage() {
-  return <><PageHeader title="My Puppy" description="Follow Luna Belle's journey as she grows. From milestones and care updates to health and personality, we're so happy to share every step with you." script="Tiny heart, big personality." badge="Growing & Thriving" /><div className="grid gap-5 xl:grid-cols-[1.15fr_1.25fr_.75fr]"><Card><div className="flex gap-6"><Image src={images.puppy} alt="" width={160} height={160} className="h-36 w-36 rounded-full object-cover" /><div><h2 className="font-serif-display text-4xl">Luna Belle ♡</h2><p>{samplePuppy.breed}</p><div className="mt-4 grid grid-cols-2 gap-x-8 gap-y-2 text-sm"><Field k="12 Weeks Old" v="Born Apr 10, 2025" /><Field k="Est. Go-Home Window" v={samplePuppy.goHomeWindow} /><Field k="Current Weight" v={samplePuppy.weight} /><Field k="Microchip Status" v="Registered" /><Field k="Expected Adult Size" v="Toy (4-6 lbs)" /><Field k="Health Status" v="Excellent" /></div></div></div><div className="mt-5 flex flex-wrap gap-3">{samplePuppy.personality.map(p=><Badge key={p} tone="gold">{p}</Badge>)}</div></Card><Card><CardTitle icon={<PawPrint />} title="Growth Timeline" action="View Full Timeline" /><Timeline labels={milestones.slice(0,8).map(m=>`${m[0]}\n${m[1]}`)} current={6} /><div className="mt-5 rounded-2xl bg-[var(--teal-soft)]/45 p-4"><Badge>Current Stage: Growing & Thriving</Badge><p className="mt-2 text-sm">Luna is healthy, active, and full of personality! We're focusing on socialization, playtime, and building confidence each day.</p></div></Card><Card><CardTitle title="At a Glance" /><MiniRow left="Current Stage" right="Growing & Thriving" /><MiniRow left="Next Milestone" sub="Jun 12 - 18, 2025" right="Go Home Day" /><MiniRow left="Feeding" right="3 Small Meals Daily" /><MiniRow left="Sleep" right="18 - 20 hrs / day" /><MiniRow left="Favorite Activity" right="Tug & Cuddle Time" /><p className="script-accent mt-4 text-xl">Luna Belle is bright, affectionate, and always ready to play!</p></Card></div><div className="mt-5 grid gap-5 xl:grid-cols-4"><InfoCard title="Care Overview" rows={["Feeding Schedule|3 small meals daily","Sleep|18-20 hours per day","Teething Stage|Baby teeth coming in","Developmental Note|Learning, exploring & bonding daily"]} /><InfoCard title="Health & Wellness" rows={["First Vet Visit|May 22, 2025 • Completed","DHPP Vaccination #1|May 24, 2025 • Completed","Deworming|May 22, 2025 • Completed","Wellness Check|Next on Jun 7, 2025 • Upcoming"]} /><InfoCard title="Weight Tracker" rows={["May 24, 2025|12 weeks • 2.2 lbs","May 17, 2025|11 weeks • 2.0 lbs","May 10, 2025|10 weeks • 1.7 lbs","May 3, 2025|9 weeks • 1.4 lbs","Trend|+0.8 lbs in 3 weeks"]} /><Card><CardTitle title="Latest Puppy Photos" action="View All" /><div className="grid grid-cols-3 gap-3">{[images.puppy, images.puppy2, images.puppy3].map((i,idx)=><Image key={i} src={i} alt="" width={180} height={150} className="h-32 rounded-xl object-cover" />)}</div></Card><InfoCard title="Temperament & Traits" rows={["Confidence|Bold & self-assured","Affection|Loves cuddles & attention","Curiosity|Explores with bright eyes","Playfulness|Loves toys & interactive fun"]} /><InfoCard title="Go-Home Readiness" rows={["Health & Vet Requirements|Completed","Vaccinations Up to Date|Completed","Socialization & Enrichment|Completed","Microchip Registered|Completed","Final Wellness Check|In Progress","Health Certificate|In Progress","Travel Prep & Packing|Remaining","Go-Home Orientation|Remaining"]} /><Card className="xl:col-span-2"><CardTitle title="Quick Actions" /><div className="grid gap-4 md:grid-cols-3"><Button variant="secondary" href="/portal/pupdates">View Pupdates</Button><Button variant="secondary">Download Care Guide</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></Card></div></>;
+  return <><PageHeader title="My Puppy" description="Follow Luna Belle's journey as she grows. From milestones and care updates to health and personality, we're so happy to share every step with you." script="Tiny heart, big personality." badge="Growing & Thriving" /><div className="grid gap-5 xl:grid-cols-[1.15fr_1.25fr_.75fr]"><Card className="overflow-hidden"><div className="grid gap-6 md:grid-cols-[150px_1fr]"><Image src={images.puppy} alt="" width={160} height={160} className="h-36 w-36 rounded-full object-cover" /><div className="min-w-0"><h2 className="font-serif-display text-4xl">Luna Belle ♡</h2><p>{samplePuppy.breed}</p><div className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><Field k="12 Weeks Old" v="Born Apr 10, 2025" /><Field k="Est. Go-Home Window" v={samplePuppy.goHomeWindow} /><Field k="Current Weight" v={samplePuppy.weight} /><Field k="Microchip Status" v="Registered" /><Field k="Expected Adult Size" v="Toy (4-6 lbs)" /><Field k="Health Status" v="Excellent" /></div></div></div><div className="mt-5 flex flex-wrap gap-3">{samplePuppy.personality.map(p=><Badge key={p} tone="gold">{p}</Badge>)}</div></Card><Card><CardTitle icon={<PawPrint />} title="Growth Timeline" action="View Full Timeline" /><Timeline labels={milestones.slice(0,8).map(m=>`${m[0]}\n${m[1]}`)} current={6} /><div className="mt-5 rounded-2xl bg-[var(--teal-soft)]/45 p-4"><Badge>Current Stage: Growing & Thriving</Badge><p className="mt-2 text-sm">Luna is healthy, active, and full of personality! We're focusing on socialization, playtime, and building confidence each day.</p></div></Card><Card><CardTitle title="At a Glance" /><MiniRow left="Current Stage" right="Growing & Thriving" /><MiniRow left="Next Milestone" sub="Jun 12 - 18, 2025" right="Go Home Day" /><MiniRow left="Feeding" right="3 Small Meals Daily" /><MiniRow left="Sleep" right="18 - 20 hrs / day" /><MiniRow left="Favorite Activity" right="Tug & Cuddle Time" /><p className="script-accent mt-4 text-xl">Luna Belle is bright, affectionate, and always ready to play!</p></Card></div><div className="mt-5 grid gap-5 xl:grid-cols-4"><InfoCard title="Care Overview" rows={["Feeding Schedule|3 small meals daily","Sleep|18-20 hours per day","Teething Stage|Baby teeth coming in","Developmental Note|Learning, exploring & bonding daily"]} /><InfoCard title="Health & Wellness" rows={["First Vet Visit|May 22, 2025 • Completed","DHPP Vaccination #1|May 24, 2025 • Completed","Deworming|May 22, 2025 • Completed","Wellness Check|Next on Jun 7, 2025 • Upcoming"]} /><InfoCard title="Weight Tracker" rows={["May 24, 2025|12 weeks • 2.2 lbs","May 17, 2025|11 weeks • 2.0 lbs","May 10, 2025|10 weeks • 1.7 lbs","May 3, 2025|9 weeks • 1.4 lbs","Trend|+0.8 lbs in 3 weeks"]} /><Card><CardTitle title="Latest Puppy Photos" action="View All" /><div className="grid grid-cols-3 gap-3">{[images.puppy, images.puppy2, images.puppy3].map((i,idx)=><Image key={i} src={i} alt="" width={180} height={150} className="h-32 rounded-xl object-cover" />)}</div></Card><InfoCard title="Temperament & Traits" rows={["Confidence|Bold & self-assured","Affection|Loves cuddles & attention","Curiosity|Explores with bright eyes","Playfulness|Loves toys & interactive fun"]} /><InfoCard title="Go-Home Readiness" rows={["Health & Vet Requirements|Completed","Vaccinations Up to Date|Completed","Socialization & Enrichment|Completed","Microchip Registered|Completed","Final Wellness Check|In Progress","Health Certificate|In Progress","Travel Prep & Packing|Remaining","Go-Home Orientation|Remaining"]} /><Card className="xl:col-span-2"><CardTitle title="Quick Actions" /><div className="grid gap-4 md:grid-cols-3"><Button variant="secondary" href="/portal/pupdates">View Pupdates</Button><Button variant="secondary">Download Care Guide</Button><Button variant="secondary" href="/portal/messages">Message Breeder</Button></div></Card></div></>;
 }
 
 function PupdatesPage() {
-  return <><PageHeader title="Pupdates" description="Follow along with Luna Belle's newest moments, milestones, photos, and breeder notes. We can't wait to share her journey with you." script="Today's highlight: sunny play and lots of snuggles." badge="Latest Update" /><div className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="space-y-5">{pupdates.map((p)=><Card key={p.title}><div className="grid gap-5 md:grid-cols-[240px_1fr]"><Image src={p.image} alt="" width={360} height={240} className="h-56 w-full rounded-2xl object-cover" /><div><Badge tone="pink">{p.badge}</Badge><h2 className="mt-3 font-serif-display text-3xl">{p.title}</h2><p className="mt-2 text-[var(--text-secondary)]">{p.body}</p><div className="mt-4 rounded-2xl bg-[var(--soft-cream)] p-4"><b>Breeder note</b><p>{p.note}</p><p className="script-accent mt-2 text-xl">Southwest Virginia Chihuahua</p></div><div className="mt-4 flex gap-4 text-sm text-[var(--text-secondary)]"><span>{p.date}</span><span>♡ {p.reactions}</span><span>{p.comments} Comments</span><Badge>{samplePuppy.currentStage}</Badge></div></div></div></Card>)}</div><div className="space-y-5"><InfoCard title="Pupdates at a Glance" rows={["Photo Updates This Week|7","Last Update|Today, 9:15 AM","Current Stage|Growing & Thriving","Next Milestone|4-Week Checkup (May 27, 2025)"]} /><Card><CardTitle title="Shareable Moments" action="View All" /><div className="grid grid-cols-3 gap-2">{pupdates.concat(pupdates).slice(0,6).map((p,i)=><Image key={i} src={p.image} alt="" width={100} height={100} className="h-24 rounded-xl object-cover" />)}</div><p className="mt-4 text-sm text-[var(--text-secondary)]">Share these sweet moments with family & friends!</p></Card><InfoCard title="Quick Actions" rows={["View Full Gallery|","Download Photos|","Message Breeder|"]} /></div></div></>;
+  return <><PageHeader title="Pupdates" description="Follow along with Luna Belle's newest moments, milestones, photos, and breeder notes. We can't wait to share her journey with you." script="Today's highlight: sunny play and lots of snuggles." badge="Latest Update" /><div className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="space-y-5"><Card><CardTitle title="Filter Pupdates" /><div className="flex flex-wrap gap-2">{["All", "Photos", "Milestones", "Health", "Outdoor", "Nap Time"].map((category) => <Badge key={category} tone={category === "All" ? "teal" : "gold"}>{category}</Badge>)}</div></Card>{pupdates.map((p)=><Card key={p.title}><div className="grid gap-5 md:grid-cols-[240px_1fr]"><Image src={p.image} alt="" width={360} height={240} className="h-56 w-full rounded-2xl object-cover" /><div><Badge tone="pink">{p.badge}</Badge><h2 className="mt-3 font-serif-display text-3xl">{p.title}</h2><p className="mt-2 text-[var(--text-secondary)]">{p.body}</p><div className="mt-4 rounded-2xl bg-[var(--soft-cream)] p-4"><b>Breeder note</b><p>{p.note}</p><p className="script-accent mt-2 text-xl">Southwest Virginia Chihuahua</p></div><div className="mt-4 flex gap-4 text-sm text-[var(--text-secondary)]"><span>{p.date}</span><span>♡ {p.reactions}</span><span>{p.comments} Comments</span><Badge>{samplePuppy.currentStage}</Badge></div></div></div></Card>)}</div><div className="space-y-5"><InfoCard title="Pupdates at a Glance" rows={["Photo Updates This Week|7","Last Update|Today, 9:15 AM","Current Stage|Growing & Thriving","Next Milestone|4-Week Checkup (May 27, 2025)"]} /><Card><CardTitle title="Shareable Moments" action="View All" /><div className="grid grid-cols-3 gap-2">{pupdates.concat(pupdates).slice(0,6).map((p,i)=><Image key={i} src={p.image} alt="" width={100} height={100} className="h-24 rounded-xl object-cover" />)}</div><p className="mt-4 text-sm text-[var(--text-secondary)]">Share these sweet moments with family & friends!</p></Card><InfoCard title="Quick Actions" rows={["View Full Gallery|","Download Photos|","Message Breeder|"]} /></div></div></>;
 }
 
 function DocumentsPage({ user }: { user: PortalUser }) {
-  return <><PageHeader title="Documents" description="Everything for your puppy journey, beautifully organized in one secure place. Review, sign, download, and track important documents here." script="Every detail, lovingly documented." badge="Secure & Organized" /><Stats cards={[["Signed Documents","3"],["Pending Review","1"],["Ready to Sign","2"],["Filed Copies","4"]]} /><div className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="space-y-5"><Card><CardTitle icon={<PawPrint />} title="Your Document Package" /><Table headers={["Document Name","Status","Date","Action"]} rows={documents.map(d=>[d[0], d[1], d[2], d[3]])} /></Card><div className="grid gap-5 xl:grid-cols-3"><InfoCard title="Recent Activity" rows={[`Health Guarantee signed by ${user.greetingName}|May 2, 2025 • 9:12 AM`,"Deposit Agreement filed to portal|Apr 20, 2025 • 4:05 PM","Bill of Sale prepared by breeder|May 1, 2025 • 10:30 AM","Vet records requested|Apr 29, 2025 • 2:15 PM"]} /><Card><CardTitle title="Signature Progress" action="View All" /><Timeline labels={["Prepared","Shared","Viewed","Signed","Filed"]} current={3} /><Progress value={67} label="2 of 3 outstanding documents in progress" /><MiniRow left="Bill of Sale" right="In Progress" /><MiniRow left="Microchip Registration" right="In Review" /></Card><Card><CardTitle title="Filed Copies & Downloads" /><div className="grid grid-cols-2 gap-3">{["Signed Sales Agreement","Health Guarantee","Puppy Care Packet","Vaccination Record"].map(d=><div key={d} className="rounded-xl border border-[var(--border-warm)] p-3 text-center"><FileText className="mx-auto text-[var(--coral)]" /><b className="block">{d}</b><span className="text-xs">Apr 28, 2025</span><Download className="mx-auto mt-2 text-[var(--deep-teal)]" size={16} /></div>)}</div></Card></div><div className="grid gap-4 md:grid-cols-3"><Button variant="secondary">View All Documents</Button><Button>Download Document Packet<Heart /></Button><Button variant="secondary">Upload Requested File</Button></div></div><Aside title="Need Your Attention" rows={["Bill of Sale awaiting signature|Available now","Review microchip registration details|In review","Vet records will be uploaded soon|Expected"]} button="Open Pending Documents" /></div></>;
+  return <><PageHeader title="Documents" description="Everything for your puppy journey, beautifully organized in one secure place. Review, sign, download, and track important documents here." script="Every detail, lovingly documented." badge="Secure & Organized" /><Stats cards={[["Signed Documents","3"],["Pending Review","1"],["Ready to Sign","1"],["Filed Copies","4"]]} /><div className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="space-y-5"><Card><CardTitle icon={<PawPrint />} title="Your Document Package" /><Table headers={["Document Name","Status","Date","Action"]} rows={documents.map(d=>[d[0], d[1], d[2], d[3]])} /></Card><div className="grid gap-5 xl:grid-cols-3"><InfoCard title="Recent Activity" rows={[`Health Guarantee signed by ${user.greetingName}|May 2, 2025 • 9:12 AM`,"Deposit Agreement filed to portal|Apr 20, 2025 • 4:05 PM","Bill of Sale prepared by breeder|May 1, 2025 • 10:30 AM","Vet records requested|Apr 29, 2025 • 2:15 PM"]} /><Card><CardTitle title="Signature Progress" action="View All" /><Timeline labels={["Prepared","Sent","Viewed","Signed/Completed"]} current={3} /><Progress value={67} label="1 signature document ready and 1 registration in review" /><MiniRow left="Bill of Sale" right="In Progress" /><MiniRow left="Microchip Registration" right="In Review" /></Card><Card><CardTitle title="Filed Copies & Downloads" /><div className="grid grid-cols-2 gap-3">{["Signed Sales Agreement","Health Guarantee","Puppy Care Packet","Vaccination Record"].map(d=><div key={d} className="rounded-xl border border-[var(--border-warm)] p-3 text-center"><FileText className="mx-auto text-[var(--coral)]" /><b className="block">{d}</b><span className="text-xs">Apr 28, 2025</span><Download className="mx-auto mt-2 text-[var(--deep-teal)]" size={16} /></div>)}</div></Card></div><div className="grid gap-4 md:grid-cols-3"><Button variant="secondary">View All Documents</Button><Button>Download Document Packet<Heart /></Button><Button variant="secondary">Upload Requested File</Button></div></div><Aside title="Need Your Attention" rows={["Bill of Sale awaiting signature|Available now","Review microchip registration details|In review","Vet records will be uploaded soon|Expected"]} button="Open Pending Documents" /></div></>;
 }
 
 function PaymentsPage({ user }: { user: PortalUser }) {
-  return <><PageHeader title="Payments" description="Manage your payment plan with ease. View balances, track your schedule, make payments, and review your payment history-all in one secure place." script="Easy, secure payments for your puppy journey." badge="Safe & Flexible" /><Stats cards={[["Amount Paid","$1,200.00"],["Remaining Balance","$600.00"],["Next Payment Due","$600.00","Jun 1, 2025"],["Plan Status","On Track"]]} /><div className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="space-y-5"><Card><CardTitle icon={<CircleDollarSign />} title="Payment Plan Overview" /><div className="grid gap-6 md:grid-cols-[1fr_280px]"><div><div className="grid grid-cols-3 gap-6"><Field k="Contract Total" v="$1,800.00" /><Field k="Amount Paid" v="$1,200.00" /><Field k="Remaining Balance" v="$600.00" /></div><Progress value={67} label="Your payment plan is active and in good standing." /></div><div className="grid gap-3"><Button>Make a Payment<ArrowRight /></Button><Button variant="secondary">View Payment Agreement</Button></div></div></Card><Card><CardTitle icon={<Calendar />} title="Installment Schedule" /><Table headers={["Installment","Due Date","Amount","Status","Method / Action"]} rows={payments.map(p=>[...p])} /></Card><div className="grid gap-5 xl:grid-cols-3"><InfoCard title="Recent Payment Activity" rows={["Payment received: Installment 1|May 15, 2025 • 10:32 AM",`Receipt emailed to ${user.email}|May 15, 2025 • 10:33 AM`,"Payment plan activated|Apr 28, 2025 • 9:18 AM"]} /><Card><CardTitle title="Payment Methods" action="Manage" /><div className="rounded-2xl border border-[var(--border-warm)] p-4"><b>Visa ending in 4242</b><p>Expires 06/28 <Badge>Default</Badge></p><p className="text-[var(--success)]">Up to date</p></div><Button variant="secondary">+ Add Payment Method</Button></Card><InfoCard title="Account Summary" rows={["Total Contract|$1,800.00","Amount Paid|$1,200.00","Remaining Balance|$600.00","Percent Complete|67%"]} /></div><div className="grid gap-4 md:grid-cols-3"><Button>Make a Payment</Button><Button variant="secondary">Download Payment History</Button><Button variant="secondary">Update Payment Method</Button></div></div><div className="space-y-5"><Aside title="Need Your Attention" rows={["Next payment due Jun 1, 2025|Due Soon","Receipt available for May installment|Available","Review financing agreement|In review"]} button="Pay Next Installment" /><Card><CardTitle title="Your Payments Are Secure" /><p>All transactions are encrypted and processed securely through our trusted payment partners.</p><div className="mt-5 flex gap-4 font-bold text-blue-700"><span>stripe</span><span>VISA</span><span>mastercard</span><span>AMEX</span></div><p className="mt-4 text-sm text-[var(--text-secondary)]">We never store your full card details.</p></Card></div></div></>;
+  return <><PageHeader title="Payments" description="Manage your payment plan with ease. View balances, track your schedule, make payments, and review your payment history - all in one secure place." script="Easy, secure payments for your puppy journey." badge="Safe & Flexible" /><Stats cards={[["Amount Paid","$1,200.00"],["Remaining Balance","$600.00"],["Next Payment Due","$600.00","Jun 1, 2025"],["Plan Status","On Track"]]} /><div className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="space-y-5"><Card><CardTitle icon={<CircleDollarSign />} title="Payment Plan Overview" /><div className="grid gap-6 md:grid-cols-[1fr_280px]"><div><div className="grid grid-cols-3 gap-6"><Field k="Contract Total" v="$1,800.00" /><Field k="Amount Paid" v="$1,200.00" /><Field k="Remaining Balance" v="$600.00" /></div><Progress value={67} label="Your payment plan is active and in good standing." /></div><div className="grid gap-3"><Button>Make a Payment<ArrowRight /></Button><Button variant="secondary">View Payment Agreement</Button></div></div></Card><Card><CardTitle icon={<Calendar />} title="Installment Schedule" /><Table headers={["Installment","Due Date","Amount","Status","Method / Action"]} rows={payments.map(p=>[...p])} /></Card><div className="grid gap-5 xl:grid-cols-3"><InfoCard title="Recent Payment Activity" rows={["Payment received: Installment 1|May 15, 2025 • 10:32 AM",`Receipt emailed to ${user.email}|May 15, 2025 • 10:33 AM`,"Payment plan activated|Apr 28, 2025 • 9:18 AM"]} /><Card><CardTitle title="Payment Methods" action="Manage" /><div className="rounded-2xl border border-[var(--border-warm)] p-4"><b>Visa ending in 4242</b><p>Expires 06/28 <Badge>Default</Badge></p><p className="text-[var(--success)]">Up to date</p></div><Button variant="secondary">+ Add Payment Method</Button></Card><InfoCard title="Account Summary" rows={["Total Contract|$1,800.00","Amount Paid|$1,200.00","Remaining Balance|$600.00","Percent Complete|67%"]} /></div><div className="grid gap-4 md:grid-cols-3"><Button>Make a Payment</Button><Button variant="secondary">Download Payment History</Button><Button variant="secondary">Update Payment Method</Button></div></div><div className="space-y-5"><Aside title="Need Your Attention" rows={["Next payment due Jun 1, 2025|Due Soon","Receipt available for May installment|Available","Review financing agreement|In review"]} button="Pay Next Installment" /><Card><CardTitle title="Your Payments Are Secure" /><p>All transactions are encrypted and processed securely through our trusted payment partners.</p><div className="mt-5 flex gap-4 font-bold text-blue-700"><span>stripe</span><span>VISA</span><span>mastercard</span><span>AMEX</span></div><p className="mt-4 text-sm text-[var(--text-secondary)]">We never store your full card details.</p></Card></div></div></>;
 }
 
 function MessagesPage({ user }: { user: PortalUser }) {
-  return <><PageHeader title="Messages" description="Communicate with Southwest Virginia Chihuahua about your puppy journey-ask questions, get updates, and stay connected every step of the way." script="Every update, every question, close at hand." badge="Connected & Supported" /><div className="grid gap-5 xl:grid-cols-[360px_1fr_380px]"><Card className="p-0"><div className="p-5"><CardTitle icon={<MessageCircle />} title="Inbox" /><input className="mb-3 h-12 w-full rounded-xl border border-[var(--border-warm)] px-4" placeholder="Search messages..." /><div className="mb-3 flex gap-3"><Button variant="secondary">All</Button><Button variant="secondary">Newest</Button></div></div>{conversations.map((c,i)=><div key={c[2]} className={`flex gap-3 border-t border-[var(--border-warm)] p-4 ${i===0?"bg-[var(--teal-soft)]/45":""}`}><div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--deep-teal)] text-[var(--gold-soft)]">{c[0] === "SJ" ? user.firstName.slice(0, 2).toUpperCase() : c[0]}</div><div className="min-w-0 flex-1"><div className="font-semibold">{c[1] === "Sarah" ? user.greetingName : c[1]}</div><div>{c[2]}</div><div className="truncate text-sm text-[var(--text-secondary)]">{c[3]}</div></div><div className="text-xs">{c[4]}{c[5]&&<span className="ml-1 rounded-full bg-[var(--coral)] px-2 py-1 text-white">{c[5]}</span>}</div></div>)}<div className="p-5"><Button variant="secondary">View Archived Messages</Button></div></Card><Card><div className="mb-5 flex items-center gap-4"><div className="grid h-14 w-14 place-items-center rounded-full bg-[var(--deep-teal)] text-[var(--gold-soft)]">SWC</div><div><h2 className="font-serif-display text-3xl">Luna Belle's Health Certificate</h2><p>Southwest Virginia Chihuahua <Badge>Open</Badge></p></div><span className="flex-1" /><Heart className="text-[var(--gold)]" /><MoreVertical /></div><Chat from="Southwest Virginia Chihuahua" time="9:24 AM" body={`Hi ${user.greetingName}! Great news-Luna Belle's health certificate is ready and attached for your review. She had a perfect exam today and is thriving! Please let us know if you need anything else as you prepare for her go-home day.`} /><Chat mine from={user.greetingName} time="9:32 AM" body="Wonderful news! Thank you so much. Everything looks perfect. We're getting so excited to welcome Luna Belle home!" /><Chat from="Southwest Virginia Chihuahua" time="9:35 AM" body="We can't wait for you to meet her! I've also attached her current feeding notes and transition guidelines. Let us know if you have any questions!" /><div className="mt-5 rounded-2xl border border-[var(--border-warm)] p-4"><input className="h-12 w-full outline-none" placeholder="Type your message..." /><div className="flex items-center"><span className="flex items-center gap-2 text-[var(--deep-teal)]"><Paperclip size={18} /> Attach File</span><span className="flex-1" /><Button>Send Message<Send size={16} /></Button></div></div></Card><div className="space-y-5"><InfoCard title="Conversation Details" rows={["Subject|Luna Belle's Health Certificate","Status|Open","Started|May 28, 2025 at 9:24 AM","Last Updated|May 28, 2025 at 9:35 AM"]} /><InfoCard title="Attachments (2)" rows={["Luna Belle Health Certificate.pdf|PDF • 412 KB","Feeding & Transition Guide.pdf|PDF • 389 KB"]} /><InfoCard title="Quick Actions" rows={["Message Breeder|","Upload Document|","View Puppy Profile|","Mark as Unread|"]} /><Card><CardTitle title="Secure & Private Communication" /><p className="text-sm text-[var(--text-secondary)]">Your messages are encrypted and kept secure. We're here to support you every step of the way.</p></Card></div></div></>;
+  return <><PageHeader title="Messages" description="Communicate with Southwest Virginia Chihuahua about your puppy journey - ask questions, get updates, and stay connected every step of the way." script="Every update, every question, close at hand." badge="Connected & Supported" /><div className="grid gap-5 xl:grid-cols-[360px_1fr_380px]"><Card className="p-0"><div className="p-5"><CardTitle icon={<MessageCircle />} title="Inbox" /><input className="mb-3 h-12 w-full rounded-xl border border-[var(--border-warm)] px-4" placeholder="Search messages..." /><div className="mb-3 flex gap-3"><Button variant="secondary">All</Button><Button variant="secondary">Newest</Button></div></div>{conversations.map((c,i)=><div key={c[2]} className={`flex gap-3 border-t border-[var(--border-warm)] p-4 ${i===0?"bg-[var(--teal-soft)]/45":""}`}><div className="grid h-12 w-12 place-items-center rounded-full bg-[var(--deep-teal)] text-[var(--gold-soft)]">{c[0] === "SJ" ? user.firstName.slice(0, 2).toUpperCase() : c[0]}</div><div className="min-w-0 flex-1"><div className="font-semibold">{c[1] === "Sarah" ? user.greetingName : c[1]}</div><div>{c[2]}</div><div className="truncate text-sm text-[var(--text-secondary)]">{c[3]}</div></div><div className="text-xs">{c[4]}{c[5]&&<span className="ml-1 rounded-full bg-[var(--coral)] px-2 py-1 text-white">{c[5]}</span>}</div></div>)}<div className="p-5"><Button variant="secondary">View Archived Messages</Button></div></Card><Card><div className="mb-5 flex items-center gap-4"><div className="grid h-14 w-14 place-items-center rounded-full bg-[var(--deep-teal)] text-[var(--gold-soft)]">SWC</div><div><h2 className="font-serif-display text-3xl">Luna Belle's Health Certificate</h2><p>Southwest Virginia Chihuahua <Badge>Open</Badge></p></div><span className="flex-1" /><Heart className="text-[var(--gold)]" /><MoreVertical /></div><Chat from="Southwest Virginia Chihuahua" time="9:24 AM" body={`Hi ${user.greetingName}! Great news - Luna Belle's health certificate is ready and attached for your review. She had a perfect exam today and is thriving! Please let us know if you need anything else as you prepare for her go-home day.`} /><Chat mine from={user.greetingName} time="9:32 AM" body="Wonderful news! Thank you so much. Everything looks perfect. We're getting so excited to welcome Luna Belle home!" /><Chat from="Southwest Virginia Chihuahua" time="9:35 AM" body="We can't wait for you to meet her! I've also attached her current feeding notes and transition guidelines. Let us know if you have any questions!" /><div className="mt-5 rounded-2xl border border-[var(--border-warm)] p-4"><input className="h-12 w-full outline-none" placeholder="Type your message..." /><div className="flex items-center"><span className="flex items-center gap-2 text-[var(--deep-teal)]"><Paperclip size={18} /> Attach File</span><span className="flex-1" /><Button>Send Message<Send size={16} /></Button></div></div></Card><div className="space-y-5"><InfoCard title="Conversation Details" rows={["Subject|Luna Belle's Health Certificate","Status|Open","Started|May 28, 2025 at 9:24 AM","Last Updated|May 28, 2025 at 9:35 AM"]} /><InfoCard title="Attachments (2)" rows={["Luna Belle Health Certificate.pdf|PDF • 412 KB","Feeding & Transition Guide.pdf|PDF • 389 KB"]} /><InfoCard title="Quick Actions" rows={["Message Breeder|","Upload Document|","View Puppy Profile|","Mark as Unread|"]} /><Card><CardTitle title="Secure & Private Communication" /><p className="text-sm text-[var(--text-secondary)]">Your messages are encrypted and kept secure. We're here to support you every step of the way.</p></Card></div></div></>;
 }
 
 function TransportationPage({ user }: { user: PortalUser }) {
@@ -769,7 +859,7 @@ function TransportationPage({ user }: { user: PortalUser }) {
 }
 
 function ResourcesPage() {
-  return <><PageHeader title="Resources" description="Trusted guides, checklists, and helpful information for every step of your puppy journey with Luna Belle." script="Knowledge, care, and confidence for every tiny step." badge="Puppy Care Library" /><Stats cards={[["Guides","12","Helpful how-to guides"],["Downloads","8","Printables & checklists"],["Saved Resources","5","Saved for later"],["Videos & Tutorials","6","Watch & learn"]]} /><div className="grid gap-5 xl:grid-cols-[1.2fr_1fr_360px]"><Card><CardTitle icon={<BookOpen />} title="Featured Resource Library" action="View All" /><div className="grid gap-4 md:grid-cols-3">{["Puppy Care Guide","Feeding & Nutrition","Chihuahua 101","Potty Training Basics","Vaccination & Wellness","Go-Home Checklist"].map((r,i)=><div key={r} className="rounded-2xl border border-[var(--border-warm)] p-4"><div className="mb-3 grid h-12 w-12 place-items-center rounded-xl bg-[var(--blush-light)] text-[var(--gold)]"><BookOpen /></div><b>{r}</b><p className="mt-2 text-sm text-[var(--text-secondary)]">{i===5?"Prepare for bring-home day with this step-by-step checklist.":"Helpful guidance curated for Luna Belle's stage."}</p><Button variant="secondary">{i===5?"Download":"View Guide"}</Button></div>)}</div></Card><Card><CardTitle title="Recommended for Luna Belle" action="View All" />{["12-Week Care Guide|Recommended","Teething Tips|Popular","Safe Socialization|Recommended","Microchip & Registration Info|New"].map(r=><MiniRow key={r} left={r.split("|")[0]} sub="Perfect for Luna Belle's current stage." right={r.split("|")[1]} icon={<Image src={images.puppy} alt="" width={42} height={42} className="h-11 w-11 rounded-lg object-cover" />} />)}</Card><Aside title="Need Your Attention" rows={["Download go-home care packet|Important for her first week home","Review feeding schedule|Ensure the best nutrition plan","Save emergency hypoglycemia guide|Essential for tiny breed puppies","Check vaccination reminders|Stay on track with her timeline"]} button="Open Important Resources" /><Card><CardTitle title="Videos & Tutorials" action="View All" /><div className="grid grid-cols-3 gap-3">{[images.puppy, images.travel, images.puppy2].map(i=><Image key={i} src={i} alt="" width={180} height={120} className="h-28 rounded-xl object-cover" />)}</div></Card><Card><CardTitle title="Downloads & Printables" action="View All" />{["Puppy Schedule Printable","Vet Visit Notes","Feeding Tracker","Medication / Care Log","Go-Home Day Checklist"].map(r=><MiniRow key={r} left={r} right="Download" icon={<Download size={18} />} />)}</Card><InfoCard title="Frequently Asked Questions" rows={["When can Luna Belle go home?|+","How often should I feed her?|+","What supplies do I need?|+","How do I help prevent hypoglycemia?|+","When should I contact the breeder?|+"]} /></div></>;
+  return <><PageHeader title="Resources" description="Trusted guides, checklists, and helpful information for every step of your puppy journey with Luna Belle." script="Knowledge, care, and confidence for every tiny step." badge="Puppy Care Library" /><Stats cards={[["Guides","12","Helpful how-to guides"],["Downloads","8","Printables & checklists"],["Saved Resources","5","Saved for later"],["Videos & Tutorials","6","Watch & learn"]]} /><Card className="mb-5"><div className="grid gap-3 md:grid-cols-[1fr_auto]"><input className="h-11 rounded-xl border border-[var(--border-warm)] bg-white px-4" placeholder="Search resources..." /><div className="flex flex-wrap gap-2">{["All", "Getting Started", "Feeding", "Health", "Training", "Travel", "FAQ"].map((category) => <Badge key={category} tone={category === "All" ? "teal" : "gold"}>{category}</Badge>)}</div></div></Card><div className="grid gap-5 xl:grid-cols-[1.2fr_1fr_360px]"><Card><CardTitle icon={<BookOpen />} title="Featured Resource Library" action="View All" /><div className="grid gap-4 md:grid-cols-3">{["Puppy Care Guide","Feeding & Nutrition","Chihuahua 101","Potty Training Basics","Vaccination & Wellness","Go-Home Checklist"].map((r,i)=><div key={r} className="rounded-2xl border border-[var(--border-warm)] p-4"><div className="mb-3 grid h-12 w-12 place-items-center rounded-xl bg-[var(--blush-light)] text-[var(--gold)]"><BookOpen /></div><b>{r}</b><p className="mt-2 text-sm text-[var(--text-secondary)]">{i===5?"Prepare for bring-home day with this step-by-step checklist.":"Helpful guidance curated for Luna Belle's stage."}</p><Button variant="secondary">{i===5?"Download":"View Guide"}</Button></div>)}</div></Card><Card><CardTitle title="Recommended for Luna Belle" action="View All" />{["12-Week Care Guide|Recommended","Teething Tips|Popular","Safe Socialization|Recommended","Microchip & Registration Info|New"].map(r=><MiniRow key={r} left={r.split("|")[0]} sub="Perfect for Luna Belle's current stage." right={r.split("|")[1]} icon={<Image src={images.puppy} alt="" width={42} height={42} className="h-11 w-11 rounded-lg object-cover" />} />)}</Card><Aside title="Need Your Attention" rows={["Download go-home care packet|Important for her first week home","Review feeding schedule|Ensure the best nutrition plan","Save emergency hypoglycemia guide|Essential for tiny breed puppies","Check vaccination reminders|Stay on track with her timeline"]} button="Open Important Resources" /><Card><CardTitle title="Videos & Tutorials" action="View All" /><div className="grid grid-cols-3 gap-3">{[images.puppy, images.travel, images.puppy2].map(i=><Image key={i} src={i} alt="" width={180} height={120} className="h-28 rounded-xl object-cover" />)}</div></Card><Card><CardTitle title="Downloads & Printables" action="View All" />{["Puppy Schedule Printable","Vet Visit Notes","Feeding Tracker","Medication / Care Log","Go-Home Day Checklist"].map(r=><MiniRow key={r} left={r} right="Download" icon={<Download size={18} />} />)}</Card><InfoCard title="Frequently Asked Questions" rows={["When can Luna Belle go home?|+","How often should I feed her?|+","What supplies do I need?|+","How do I help prevent hypoglycemia?|+","When should I contact the breeder?|+"]} /><Card><CardTitle title="Contact Us" /><p className="text-sm text-[var(--text-secondary)]">Need a resource tailored to your puppy journey? Send us a note and we will help.</p><Button variant="secondary" href="/portal/messages">Message Breeder</Button></Card></div></>;
 }
 
 function ProfilePage({ user }: { user: PortalUser }) {

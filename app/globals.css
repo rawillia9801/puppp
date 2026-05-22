@@ -76,3 +76,13 @@ button, input, select, textarea { font: inherit; }
 .scrollbar-soft::-webkit-scrollbar { width: 8px; height: 8px; }
 .scrollbar-soft::-webkit-scrollbar-thumb { background: #ddcfc1; border-radius: 999px; }
 .scrollbar-soft::-webkit-scrollbar-track { background: transparent; }
+
+.accessibility-widget,
+#accessibility-widget,
+[data-accessibility-widget],
+[data-widget="accessibility"] {
+  bottom: 1rem !important;
+  left: auto !important;
+  right: 1rem !important;
+  z-index: 60 !important;
+}
